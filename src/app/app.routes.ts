@@ -56,6 +56,19 @@ export const routes: Routes = [
       import('./pages/bilder/bilder.component').then((m) => m.BilderComponent),
   },
   {
+    path: 'sponsoring',
+    loadComponent: () =>
+      import('./pages/sponsoring/sponsoring.component').then(
+        (m) => m.SponsoringComponent,
+      ),
+  },
+  {
+    // Der gedruckte Sponsoring-Flyer verweist auf roll-mit.de/unterstuetzen.
+    path: 'unterstuetzen',
+    redirectTo: 'sponsoring',
+    pathMatch: 'full',
+  },
+  {
     path: 'helfen',
     loadComponent: () =>
       import('./pages/mithelfen/mithelfen-layout.component').then((m) => m.MithelfenLayoutComponent),
