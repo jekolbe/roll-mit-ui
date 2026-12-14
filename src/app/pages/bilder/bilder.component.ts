@@ -1,8 +1,10 @@
+import {isPlatformBrowser} from '@angular/common';
 import {HttpClient} from '@angular/common/http';
 import {
   Component,
   DestroyRef,
   ElementRef,
+  PLATFORM_ID,
   computed,
   effect,
   inject,
@@ -17,7 +19,53 @@ import {
   BilderManifestEntry,
 } from './bilder.data';
 
-const PAGE_SIZE = 10;
+const PAGE_SIZE = 12;
+
+/** Nachladen, lange bevor das Seitenende sichtbar wird (in Viewport-Höhen). */
+const LOAD_AHEAD_ROOT_MARGIN = '0px 0px 200% 0px';
+
+/** Tailwind-Breakpoints `sm` und `xl`. */
+const TWO_COLUMNS_QUERY = '(min-width: 640px)';
+const THREE_COLUMNS_QUERY = '(min-width: 1280px)';
+
+/** Abstand + Bildunterschrift, relativ zur Spaltenbreite (grobe Schätzung). */
+const FIGURE_EXTRA_HEIGHT = 0.08;
+const FALLBACK_ASPECT_HEIGHT = 0.75;
+
+function relativeHeight(entry: BilderManifestEntry): number {
+  const ratio =
+    entry.width && entry.height
+      ? entry.height / entry.width
+      : FALLBACK_ASPECT_HEIGHT;
+  return ratio + FIGURE_EXTRA_HEIGHT;
+}
+
+/**
+ * Verteilt Bilder der Reihe nach auf die jeweils kürzeste Spalte. Die Position
+ * eines Bildes hängt nur von den Bildern davor ab: Kommen weitere dazu, landen
+ * sie unten an den Spalten und nichts bereits Sichtbares verschiebt sich.
+ */
+function distributeIntoColumns(
+  entries: BilderManifestEntry[],
+  columnCount: number,
+): BilderManifestEntry[][] {
+  const columns: BilderManifestEntry[][] = Array.from(
+    {length: columnCount},
+    () => [],
+  );
+  const heights = new Array<number>(columnCount).fill(0);
+
+  for (const entry of entries) {
+    let target = 0;
+    for (let i = 1; i < columnCount; i++) {
+      if (heights[i] < heights[target]) target = i;
+    }
+    columns[target].push(entry);
+    heights[target] += relativeHeight(entry);
+  }
+
+  return columns;
+}
 
 function sortEntries(entries: BilderManifestEntry[]): BilderManifestEntry[] {
   return [...entries].sort((a, b) => {
@@ -41,17 +89,16 @@ function sortEntries(entries: BilderManifestEntry[]): BilderManifestEntry[] {
 export class BilderComponent {
   private readonly http = inject(HttpClient);
   private readonly destroyRef = inject(DestroyRef);
+  private readonly isBrowser = isPlatformBrowser(inject(PLATFORM_ID));
 
   private readonly loadMoreSentinel =
     viewChild<ElementRef<HTMLDivElement>>('loadMoreSentinel');
 
   private loadMoreObserver: IntersectionObserver | null = null;
-  private loadingMoreTimeout: ReturnType<typeof setTimeout> | null = null;
 
   protected readonly images = signal<BilderManifestEntry[]>([]);
   protected readonly visibleCount = signal(PAGE_SIZE);
   protected readonly loading = signal(true);
-  protected readonly loadingMore = signal(false);
   protected readonly error = signal<string | null>(null);
 
   protected readonly visibleImages = computed(() =>
@@ -60,6 +107,16 @@ export class BilderComponent {
 
   protected readonly hasMore = computed(
     () => this.visibleCount() < this.images().length,
+  );
+
+  protected readonly columnCount = signal(1);
+
+  protected readonly columns = computed(() =>
+    distributeIntoColumns(this.visibleImages(), this.columnCount()),
+  );
+
+  protected readonly gridTemplateColumns = computed(
+    () => `repeat(${this.columnCount()}, minmax(0, 1fr))`,
   );
 
   private readonly loadedUrls = signal(new Set<string>());
@@ -97,9 +154,18 @@ export class BilderComponent {
   }
 
   constructor() {
+    // Im Prerender bleibt es beim Ladezustand: Die Spaltenzahl hängt vom
+    // Viewport ab und die Galerie wird ohnehin erst im Browser aufgebaut.
+    if (!this.isBrowser) return;
+
+    this.watchColumnCount();
+
     effect(() => {
       const sentinel = this.loadMoreSentinel()?.nativeElement;
       const more = this.hasMore();
+      // Nach jedem Nachladen neu beobachten: Der Observer meldet sich dann
+      // erneut, falls das Seitenende immer noch in Reichweite ist.
+      this.visibleCount();
 
       this.loadMoreObserver?.disconnect();
       this.loadMoreObserver = null;
@@ -108,25 +174,16 @@ export class BilderComponent {
 
       this.loadMoreObserver = new IntersectionObserver(
         (entries) => {
-          if (
-            !entries.some((entry) => entry.isIntersecting) ||
-            this.loadingMore()
-          ) {
-            return;
+          if (entries.some((entry) => entry.isIntersecting)) {
+            this.loadMoreBatch();
           }
-          this.loadMoreBatch();
         },
-        { rootMargin: '0px', threshold: 0 },
+        {rootMargin: LOAD_AHEAD_ROOT_MARGIN, threshold: 0},
       );
       this.loadMoreObserver.observe(sentinel);
     });
 
-    this.destroyRef.onDestroy(() => {
-      this.loadMoreObserver?.disconnect();
-      if (this.loadingMoreTimeout) {
-        clearTimeout(this.loadingMoreTimeout);
-      }
-    });
+    this.destroyRef.onDestroy(() => this.loadMoreObserver?.disconnect());
 
     this.http
       .get<BilderManifestEntry[]>(BILDER_MANIFEST_URL)
@@ -150,16 +207,25 @@ export class BilderComponent {
       });
   }
 
-  private loadMoreBatch(): void {
-    if (!this.hasMore() || this.loadingMore()) return;
+  private watchColumnCount(): void {
+    const two = window.matchMedia(TWO_COLUMNS_QUERY);
+    const three = window.matchMedia(THREE_COLUMNS_QUERY);
+    const update = () =>
+      this.columnCount.set(three.matches ? 3 : two.matches ? 2 : 1);
 
-    this.loadingMore.set(true);
-    this.loadingMoreTimeout = setTimeout(() => {
-      this.visibleCount.update((count) =>
-        Math.min(count + PAGE_SIZE, this.images().length),
-      );
-      this.loadingMore.set(false);
-      this.loadingMoreTimeout = null;
-    }, 300);
+    update();
+    two.addEventListener('change', update);
+    three.addEventListener('change', update);
+    this.destroyRef.onDestroy(() => {
+      two.removeEventListener('change', update);
+      three.removeEventListener('change', update);
+    });
+  }
+
+  private loadMoreBatch(): void {
+    if (!this.hasMore()) return;
+    this.visibleCount.update((count) =>
+      Math.min(count + PAGE_SIZE, this.images().length),
+    );
   }
 }

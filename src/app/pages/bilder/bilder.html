@@ -27,47 +27,45 @@
         </p>
       </div>
     } @else {
-      <div class="columns-1 sm:columns-2 xl:columns-3 gap-4 not-prose">
-        @for (image of visibleImages(); track image.url) {
-          <figure class="break-inside-avoid mb-4">
-            <div
-              class="overflow-hidden rounded-xl border border-charcoal-blue-100 shadow-sm bg-charcoal-blue-100/25"
-              [style.aspect-ratio]="imageAspectRatio(image) ?? null"
-              [class.min-h-48]="!hasDimensions(image)"
-            >
-              <img
-                bilderImageReveal
-                [src]="image.url"
-                [attr.width]="image.width"
-                [attr.height]="image.height"
-                [alt]="imageAlt(image)"
-                class="bilder-image block h-full w-full object-contain opacity-0 scale-[1.03]"
-                [class.bilder-image--visible]="isImageLoaded(image.url)"
-                loading="lazy"
-                decoding="async"
-                (revealed)="markImageLoaded(image.url)"
-              />
-            </div>
-            <figcaption class="mt-1 px-1 text-[10px] leading-tight text-charcoal-blue-400">
-              {{ imageCaption(image) }}
-            </figcaption>
-          </figure>
+      <div
+        class="grid items-start gap-4 not-prose"
+        [style.grid-template-columns]="gridTemplateColumns()"
+      >
+        @for (column of columns(); track $index) {
+          <div class="flex min-w-0 flex-col gap-4">
+            @for (image of column; track image.url) {
+              <figure>
+                <div
+                  class="overflow-hidden rounded-xl border border-charcoal-blue-100 shadow-sm bg-charcoal-blue-100/25"
+                  [style.aspect-ratio]="imageAspectRatio(image) ?? null"
+                  [class.min-h-48]="!hasDimensions(image)"
+                >
+                  <img
+                    bilderImageReveal
+                    [src]="image.url"
+                    [attr.width]="image.width"
+                    [attr.height]="image.height"
+                    [alt]="imageAlt(image)"
+                    class="bilder-image block h-full w-full object-contain opacity-0 scale-[1.03]"
+                    [class.bilder-image--visible]="isImageLoaded(image.url)"
+                    loading="lazy"
+                    decoding="async"
+                    (revealed)="markImageLoaded(image.url)"
+                  />
+                </div>
+                <figcaption
+                  class="mt-1 truncate px-1 text-[10px] leading-tight text-charcoal-blue-400"
+                >
+                  {{ imageCaption(image) }}
+                </figcaption>
+              </figure>
+            }
+          </div>
         }
       </div>
 
       @if (hasMore()) {
-        <div
-          #loadMoreSentinel
-          class="mt-6 flex min-h-16 items-center justify-center py-4"
-          aria-live="polite"
-        >
-          @if (loadingMore()) {
-            <div
-              class="h-6 w-6 rounded-full border-2 border-charcoal-blue-100 border-t-blaze-orange animate-spin"
-              aria-label="Weitere Bilder werden geladen"
-            ></div>
-          }
-        </div>
+        <div #loadMoreSentinel class="h-px" aria-hidden="true"></div>
       }
     }
   </div>
